@@ -205,6 +205,23 @@ namespace Warp.Sociology
             Writer.Close();
         }
 
+        private static void WriteWithRetry(Action write, string description, int maxAttempts = 3)
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    write();
+                    return;
+                }
+                catch (Exception e) when (attempt < maxAttempts)
+                {
+                    Console.WriteLine($"WARNING: Writing {description} failed (attempt {attempt}/{maxAttempts}): {e.Message}. Retrying in 10 seconds...");
+                    System.Threading.Thread.Sleep(10000);
+                }
+            }
+        }
+
         public void SaveRefinementProgress(string folder)
         {
             foreach (var species in Species)
@@ -213,10 +230,16 @@ namespace Warp.Sociology
 
                 for (int i = 0; i < species.HalfMap1Reconstruction.Length; i++)
                 {
-                    species.HalfMap1Reconstruction[i]?.WriteMRC(System.IO.Path.Combine(folder, $"{SpeciesID}_half1_{i}.mrc"));
-                    species.HalfMap2Reconstruction[i]?.WriteMRC(System.IO.Path.Combine(folder, $"{SpeciesID}_half2_{i}.mrc"));
+                    int resolution = i;
+                    if (species.HalfMap1Reconstruction[resolution] != null)
+                        WriteWithRetry(() => species.HalfMap1Reconstruction[resolution].WriteMRC(System.IO.Path.Combine(folder, $"{SpeciesID}_half1_{resolution}.mrc")),
+                                       $"{SpeciesID}_half1_{resolution}.mrc");
+                    if (species.HalfMap2Reconstruction[resolution] != null)
+                        WriteWithRetry(() => species.HalfMap2Reconstruction[resolution].WriteMRC(System.IO.Path.Combine(folder, $"{SpeciesID}_half2_{resolution}.mrc")),
+                                       $"{SpeciesID}_half2_{resolution}.mrc");
                 }
-                species.ParticlesToStar().Save(System.IO.Path.Combine(folder, $"{SpeciesID}_particles.star"));
+                WriteWithRetry(() => species.ParticlesToStar().Save(System.IO.Path.Combine(folder, $"{SpeciesID}_particles.star")),
+                               $"{SpeciesID}_particles.star");
             }
         }
 

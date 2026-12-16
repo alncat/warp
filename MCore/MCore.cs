@@ -506,7 +506,29 @@ namespace MCore
 
                     Helper.ForCPU(0, WorkersRefine.Count, WorkersRefine.Count, null, (iworker, threadID) =>
                     {
-                        WorkersRefine[iworker].MPASaveProgress(WorkerFolders[iworker]);
+                        const int MaxSaveAttempts = 5;
+                        for (int attempt = 1; ; attempt++)
+                        {
+                            try
+                            {
+                                WorkersRefine[iworker].MPASaveProgress(WorkerFolders[iworker]);
+                                break;
+                            }
+                            catch (Exception exc) when (attempt < MaxSaveAttempts)
+                            {
+                                Console.WriteLine($"\nWARNING: Saving refinement progress from worker {iworker} failed " +
+                                                  $"(attempt {attempt}/{MaxSaveAttempts}): {exc.Message}. Retrying in 20 seconds...");
+                                Thread.Sleep(20000);
+                            }
+                            catch (Exception exc)
+                            {
+                                throw new Exception($"Could not save refinement progress from worker {iworker} " +
+                                                    $"(Device {WorkersRefine[iworker].DeviceID}, {WorkersRefine[iworker].Host}:{WorkersRefine[iworker].Port}) after {MaxSaveAttempts} attempts. " +
+                                                    "The worker's refinement data is unrecoverable, and continuing would produce an incomplete, silently degraded reconstruction. " +
+                                                    "Aborting — please rerun the refinement.\n" +
+                                                    $"Details: {exc.Message}", exc);
+                            }
+                        }
                     }, null);
                     Console.WriteLine("Done");
                 }
@@ -596,7 +618,12 @@ namespace MCore
 
         private static void WorkerDied(object sender, EventArgs e)
         {
-            throw new NotImplementedException();
+            if (sender is WorkerWrapper worker)
+                Console.WriteLine($"\n[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] WARNING: Worker died (Device {worker.DeviceID}, {worker.Host}:{worker.Port}). " +
+                                  "Processing will continue, but commands sent to this worker will fail and its refinement data will be missing from the final results. " +
+                                  "Check dmesg for OOM kills and the worker's log output for the cause of the crash.");
+            else
+                Console.WriteLine($"\n[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] WARNING: A worker died.");
         }
     }
 

@@ -176,15 +176,20 @@ namespace Warp
             {
                 Thread.Sleep(2000);
 
+                int ConsecutiveFailures = 0;
                 while (IsAlive)
                 {
                     try
                     {
                         SendPulse();
+                        ConsecutiveFailures = 0;
                         Thread.Sleep(1000);
                     }
                     catch
                     {
+                        if (++ConsecutiveFailures < 6)
+                            continue;
+
                         if (!Debugger.IsAttached)
                         {
                             ReportDeath();
@@ -226,7 +231,21 @@ namespace Warp
                 string Json = JsonSerializer.Serialize(command);
                 var Content = new StringContent(Json, Encoding.UTF8, "application/json");
 
-                HttpResponseMessage Response = httpClient.PostAsync("v1/Service/EvaluateCommand", Content).GetAwaiter().GetResult();
+                HttpResponseMessage Response;
+                try
+                {
+                    Response = httpClient.PostAsync("v1/Service/EvaluateCommand", Content).GetAwaiter().GetResult();
+                }
+                catch (Exception e)
+                {
+                    string InnerDetails = "";
+                    for (Exception inner = e.InnerException; inner != null; inner = inner.InnerException)
+                        InnerDetails += $" -> {inner.GetType().Name}: {inner.Message}";
+
+                    throw new Exception($"Worker at {Host}:{Port} (Device {DeviceID}) failed to execute '{command.Name}'. " +
+                                        $"The worker process may have crashed or been killed (check dmesg for OOM kills and the worker's log output). " +
+                                        $"{e.GetType().Name}: {e.Message}{InnerDetails}", e);
+                }
 
                 if (!Response.IsSuccessStatusCode)
                 {
@@ -265,14 +284,10 @@ namespace Warp
 
         public void Dispose()
         {
-            if (IsAlive)
-            {
-                Debug.WriteLine($"Told {Port} to exit");
-                IsAlive = false;
+            IsAlive = false;
 
-                WaitAsyncTasks();
-                SendExit();
-            }
+            try { WaitAsyncTasks(); } catch { }
+            SendExit();
         }
 
         ~WorkerWrapper()

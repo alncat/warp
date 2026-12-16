@@ -2036,7 +2036,21 @@ namespace Warp.Sociology
 
             foreach (var folder in folders)
             {
+                string IncompleteMessage = $"Refinement progress in {folder} is missing or incomplete, meaning a worker failed to save its results. " +
+                                           "Continuing would produce an incorrect reconstruction and inconsistent particle parameters. " +
+                                           "Aborting — please rerun the refinement.";
+
+                if (!System.IO.Directory.Exists(folder))
+                    throw new Exception(IncompleteMessage);
+
+                string StarPath = System.IO.Path.Combine(folder, $"{SpeciesID}_particles.star");
+                if (!System.IO.File.Exists(StarPath))
+                    throw new Exception(IncompleteMessage);
+
                 Projector[] Recs = { Rec1, Rec2 };
+
+                string ReadFailure = null;
+                object FailureLock = new object();
 
                 Helper.ForCPU(0, 2, 2, null, (ihalf, threadID) =>
                 {
@@ -2045,8 +2059,23 @@ namespace Warp.Sociology
 
                     foreach (var path in Directory.EnumerateFiles(folder, $"{SpeciesID}_half{ihalf + 1}_*.mrc"))
                     {
+                        lock (FailureLock)
+                            if (ReadFailure != null)
+                                return;
+
                         Console.WriteLine("Gathering from " + path);
-                        Projector Saved = Projector.FromFile(path);
+
+                        Projector Saved = null;
+                        try
+                        {
+                            Saved = Projector.FromFile(path);
+                        }
+                        catch (Exception e)
+                        {
+                            lock (FailureLock)
+                                ReadFailure = $"{path} could not be read ({e.Message}) — it was likely truncated by an incomplete save";
+                            return;
+                        }
 
                         Recs[ihalf].Data.Add(Saved.Data);
                         Recs[ihalf].Weights.Add(Saved.Weights);
@@ -2055,7 +2084,18 @@ namespace Warp.Sociology
                     }
                 }, null);
 
-                Particle[] UpdatedParticles = ParticlesFromStar(new Star(System.IO.Path.Combine(folder, $"{SpeciesID}_particles.star")));
+                if (ReadFailure != null)
+                    throw new Exception($"{ReadFailure}. {IncompleteMessage}");
+
+                Particle[] UpdatedParticles;
+                try
+                {
+                    UpdatedParticles = ParticlesFromStar(new Star(StarPath));
+                }
+                catch (Exception e)
+                {
+                    throw new Exception($"{StarPath} could not be parsed ({e.Message}). {IncompleteMessage}", e);
+                }
 
                 for (int p = 0; p < OriginalParticles.Length; p++)
                     if (OriginalParticles[p].Coordinates.Where((v, i) => v != UpdatedParticles[p].Coordinates[i]).Count() > 0 ||
