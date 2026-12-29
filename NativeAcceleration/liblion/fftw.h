@@ -46,8 +46,13 @@
 #ifndef __XmippFFTW_H
 #define __XmippFFTW_H
 
+// Match the linked library. cuFFTW's FFTW_ESTIMATE means FFTW_DESTROY_INPUT
+// to CPU FFTW, which can overwrite the reference during plan creation.
+#ifdef _WIN32
 #include <cufftw.h>
-//#include <cufftw.h>
+#else
+#include <fftw3.h>
+#endif
 #include "multidim_array.h"
 #include "funcs.h"
 #include "tabfuncs.h"
